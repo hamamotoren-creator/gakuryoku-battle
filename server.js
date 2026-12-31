@@ -1,99 +1,309 @@
-const http=require('http'),fs=require('fs'),crypto=require('crypto');
-const questions=require('./questions.json'),rooms=new Map();
-const shuffle=a=>a.map(x=>[Math.random(),x]).sort((a,b)=>a[0]-b[0]).map(x=>x[1]);
+const http = require('http');
+const fs = require('fs');
+const crypto = require('crypto');
+const questions = require('./questions.js');
 
-function state(r,p){
+const rooms = new Map();
+const subjects = ['国語', '算数', '理科', '社会', '英語'];
+const TOTAL = 100;
+
+function shuffle(array) {
+  const a = [...array];
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
+function makeQuestions() {
+  const result = [];
+
+  for (const subject of subjects) {
+    for (let level = 1; level <= 5; level++) {
+      const pool = questions.filter(
+        q => q.subject === subject && q.level === level
+      );
+
+      if (pool.length < 4) {
+        throw new Error('問題数が不足しています');
+      }
+
+      result.push(
+        ...shuffle(pool).slice(0, 4).map(q => ({
+          ...q,
+          options: shuffle(q.options || [])
+        }))
+      );
+    }
+  }
+
+  return result;
+}
+
+function normalize(value) {
+  return String(value ?? '')
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/[’‘]/g, "'")
+    .replace(/[。！？!?.,、]+$/g, '')
+    .replace(/\s+/g, '')
+    .trim();
+}
+
+function isCorrect(question, answer) {
+  const input = normalize(answer);
+
+  if (!input) return false;
+
+  return question.answers.some(
+    a => normalize(a) === input
+  );
+}
+
+function playerScore(player) {
+  return player.answers.filter(a => a.correct).length;
+}
+
+function subjectScores(room, player) {
+  return subjects.map(subject => [
+    subject,
+    player.answers.filter(
+      (a, i) => a.correct &&
+      room.q[i].subject === subject
+    ).length
+  ]);
+}
+
+function state(room, player) {
+  const index = player.answers.length;
+  const ready = room.players.length === 2;
+
+  const done = ready &&
+    room.players.every(p => p.answers.length === TOTAL);
+
+  const q = ready && index < TOTAL
+    ? room.q[index]
+    : null;
+
+  const players = room.players.map(p => ({
+    name: p.name,
+    count: p.answers.length,
+    score: playerScore(p),
+    subjects: subjectScores(room, p),
+    finished: p.answers.length === TOTAL,
+    isMe: p.token === player.token
+  }));
+
+  let winner = null;
+
+  if (done) {
+    if (players[0].score === players[1].score) {
+      winner = '引き分け';
+    } else {
+      winner = players[0].score > players[1].score
+        ? players[0].name
+        : players[1].name;
+    }
+  }
+
   return {
-    code:r.code,
-    players:r.players.map(x=>({
-      name:x.name,
-      count:x.answers.length,
-      ...(r.players.length===2&&r.players.every(y=>y.answers.length===100)?{
-        score:x.answers.filter((a,i)=>a===r.q[i][2]).length,
-        subjects:[...new Set(r.q.map(q=>q[0]))].map(s=>[s,x.answers.filter((a,i)=>r.q[i][0]===s&&a===r.q[i][2]).length])
-      }:{})
-    })),
-    index:p.answers.length,
-    question:r.players.length===2&&p.answers.length<100?{
-      subject:r.q[p.answers.length][0],
-      text:r.q[p.answers.length][1],
-      options:r.options[p.answers.length]
-    }:null,
-    done:r.players.length===2&&r.players.every(x=>x.answers.length===100)
+    code: room.code,
+    players,
+    ready,
+    index,
+    total: TOTAL,
+    done,
+    winner,
+    finished: index === TOTAL,
+    lastResult: player.answers[index - 1] || null,
+    question: q ? {
+      subject: q.subject,
+      level: q.level,
+      text: q.text,
+      type: q.type,
+      options: q.options,
+      number: index + 1,
+      subjectNumber: index % 20 + 1
+    } : null
   };
 }
 
-http.createServer(async(req,res)=>{
-  const send=(n,v)=>{
-    res.writeHead(n,{'Content-Type':'application/json','Cache-Control':'no-store'});
-    res.end(JSON.stringify(v));
+http.createServer(async (req, res) => {
+  const send = (status, value) => {
+    res.writeHead(status, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store'
+    });
+    res.end(JSON.stringify(value));
   };
 
-  try{
-    const pathname=new URL(req.url,'http://localhost').pathname;
-
-    if(pathname==='/'||pathname==='/index.html'||pathname==='/public/index.html'){
-      const html=fs.readFileSync(__dirname+'/public/index.html');
-      res.writeHead(200,{
-        'Content-Type':'text/html; charset=utf-8',
-        'Cache-Control':'no-store'
+  try {
+    if (req.url === '/' && req.method === 'GET') {
+      res.writeHead(200, {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': 'no-store'
       });
-      return res.end(html);
+
+      return res.end(
+        fs.readFileSync(__dirname + '/public/index.html')
+      );
     }
 
-    if(pathname!='/api'||req.method!=='POST'){
-      return send(404,{error:'ページが見つかりません'});
+    if (req.url !== '/api' || req.method !== 'POST') {
+      return send(404, {
+        error: 'ページがありません'
+      });
     }
 
-    let b='';
-    for await(const c of req){
-      b+=c;
-      if(b.length>8192)return send(413,{error:'入力が長すぎます'});
-    }
+    let body = '';
 
-    const d=JSON.parse(b);
-    let r=rooms.get(String(d.code||'').toUpperCase()),p;
+    for await (const chunk of req) {
+      body += chunk;
 
-    if(d.action==='create'){
-      let code;
-      do{
-        code=crypto.randomBytes(3).toString('hex').toUpperCase();
-      }while(rooms.has(code));
-
-      const q=shuffle([...new Set(questions.map(x=>x[0]))].flatMap(s=>shuffle(questions.filter(x=>x[0]===s)).slice(0,20)));
-
-      r={code,q,options:q.map(x=>shuffle(x.slice(2))),players:[]};
-      rooms.set(code,r);
-    }
-
-    if(!r)return send(404,{error:'ルームがありません'});
-
-    if(['create','join'].includes(d.action)){
-      if(r.players.length>=2)return send(409,{error:'満員です'});
-      p={
-        name:String(d.name||'プレイヤー').slice(0,24),
-        token:crypto.randomUUID(),
-        answers:[]
-      };
-      r.players.push(p);
-      return send(200,{token:p.token,...state(r,p)});
-    }
-
-    p=r.players.find(x=>x.token===d.token);
-    if(!p)return send(403,{error:'参加情報がありません'});
-
-    if(d.action==='answer'){
-      let i=p.answers.length;
-      if(r.players.length!==2||i>=100||d.index!==i||!r.options[i].includes(d.answer)){
-        return send(400,{error:'解答できません'});
+      if (body.length > 8192) {
+        return send(413, {
+          error: '入力が長すぎます'
+        });
       }
-      p.answers.push(d.answer);
     }
 
-    return send(200,state(r,p));
+    const data = JSON.parse(body);
 
-  }catch(e){
-    console.error(e);
-    send(500,{error:'サーバーエラー'});
+    let room = rooms.get(
+      String(data.code || '').trim().toUpperCase()
+    );
+
+    if (data.action === 'create') {
+      let code;
+
+      do {
+        code = crypto.randomBytes(3)
+          .toString('hex')
+          .toUpperCase();
+      } while (rooms.has(code));
+
+      room = {
+        code,
+        q: makeQuestions(),
+        players: [],
+        updatedAt: Date.now()
+      };
+
+      rooms.set(code, room);
+    }
+
+    if (!room) {
+      return send(404, {
+        error: 'ルームが見つかりません'
+      });
+    }
+
+    room.updatedAt = Date.now();
+
+    if (['create', 'join'].includes(data.action)) {
+      if (room.players.length >= 2) {
+        return send(409, {
+          error: 'このルームは満員です'
+        });
+      }
+
+      const player = {
+        name: String(data.name || 'プレイヤー')
+          .trim()
+          .slice(0, 24) || 'プレイヤー',
+        token: crypto.randomUUID(),
+        answers: []
+      };
+
+      room.players.push(player);
+
+      return send(200, {
+        token: player.token,
+        ...state(room, player)
+      });
+    }
+
+    const player = room.players.find(
+      p => p.token === data.token
+    );
+
+    if (!player) {
+      return send(403, {
+        error: '参加情報がありません'
+      });
+    }
+
+    if (data.action === 'answer') {
+      const index = player.answers.length;
+
+      if (
+        room.players.length !== 2 ||
+        index >= TOTAL ||
+        data.index !== index
+      ) {
+        return send(400, {
+          error: '解答できません'
+        });
+      }
+
+      const q = room.q[index];
+      const answer = String(data.answer ?? '').trim();
+
+      if (!answer || answer.length > 500) {
+        return send(400, {
+          error: '解答を入力してください'
+        });
+      }
+
+      if (
+        q.type === 'choice' &&
+        !q.options.includes(answer)
+      ) {
+        return send(400, {
+          error: '選択肢から選んでください'
+        });
+      }
+
+      const correct = isCorrect(q, answer);
+
+      player.answers.push({
+        index,
+        answer,
+        correct,
+        correctAnswer: q.answers[0],
+        acceptedAnswers: q.answers,
+        subject: q.subject
+      });
+    }
+
+    return send(200, state(room, player));
+
+  } catch (error) {
+    console.error(error);
+
+    return send(500, {
+      error: '処理中にエラーが発生しました'
+    });
   }
-}).listen(process.env.PORT||3000,'0.0.0.0');
+
+}).listen(process.env.PORT || 3000, '0.0.0.0');
+
+setInterval(() => {
+  const now = Date.now();
+
+  for (const [code, room] of rooms) {
+    if (now - room.updatedAt > 86400000) {
+      rooms.delete(code);
+    }
+  }
+}, 600000).unref();
+
+console.log('登録問題数:', questions.length);
+
+for (const subject of subjects) {
+  console.log(
+    subject,
+    questions.filter(q => q.subject === subject).length
+  );
+}
