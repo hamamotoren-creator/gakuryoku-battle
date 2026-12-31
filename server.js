@@ -139,7 +139,7 @@ http.createServer(async (req, res) => {
   };
 
   try {
-    if (req.url === '/' && req.method === 'GET') {
+    if (['/', '/index.html'].includes(req.url.split('?')[0]) && req.method === 'GET') {
       res.writeHead(200, {
         'Content-Type': 'text/html; charset=utf-8',
         'Cache-Control': 'no-store'
