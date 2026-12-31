@@ -1,3 +1,684 @@
-<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>小学6年生 学力バトル</title><style>*{box-sizing:border-box}body{background:#192e49;color:white;font:16px system-ui,sans-serif;margin:auto;max-width:1050px;padding:20px}header{display:flex;align-items:center;gap:12px;margin-bottom:20px}h1{font-size:clamp(20px,4vw,32px);margin:0}small{color:#c5d3e5}.logo{background:#ffda42;color:#192e49;padding:12px;border-radius:12px;font-size:28px;font-weight:bold}section{background:#fffdf5;color:#263449;border-radius:16px;padding:22px;margin:12px 0}button,input{font:inherit;border-radius:8px;padding:12px;border:1px solid #b9c5d3}button{cursor:pointer;background:#ffda42;color:#192e49;font-weight:bold}button:disabled{opacity:.5}input{max-width:100%;margin:5px 0}#opts{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px}#opts button{background:white;text-align:left}#opts button.selected{background:#ffda42;border-color:#9c7800}canvas{width:100%;height:220px;touch-action:none;background-color:white;background-image:linear-gradient(#e8e8e8 1px,transparent 1px),linear-gradient(90deg,#e8e8e8 1px,transparent 1px);background-size:20px 20px;border:1px solid #ccd1d7;border-radius:8px}.tools button{padding:6px;font-size:13px;margin:4px}#players{display:flex;gap:12px;flex-wrap:wrap}#players div{flex:1;background:#304e70;padding:12px;border-radius:10px}progress{width:100%;accent-color:#ffda42}#subject{background:#287db7;color:white;padding:5px 12px;border-radius:7px}#err{color:#ffb5b5}#submit{width:100%;margin-top:12px} [hidden]{display:none!important}</style><header><div class="logo">Q</div><div><small>6年生レベルに挑戦！</small><h1>小学生 学力バトル</h1></div></header><div id="err"></div><section id="lobby"><h2>オンライン対戦</h2><p>5教科・全100問・正解数で勝負！</p><input id="name" placeholder="プレイヤー名" maxlength="24"><p><button id="create">ルームを作る</button></p><input id="code" placeholder="6桁のルームコード" maxlength="6"> <button id="join">参加する</button></section><div id="game" hidden><div>ルームコード：<b id="room"></b> <button id="copy">コピー</button></div><p id="players"></p><progress id="progress" max="100" value="0"></progress><section id="wait">相手の参加を待っています…</section><section id="quiz" hidden><h2><span id="num"></span> <span id="subject"></span></h2><h2 id="question"></h2><div id="opts"></div><details open><summary>筆算・メモ欄</summary><div class="tools"><button data-pen="#263449">黒ペン</button><button data-pen="#d22">赤ペン</button><button data-pen="erase">消しゴム</button><button id="undo">戻す</button><button id="clear">全消し</button></div><canvas id="pad" width="1000" height="300"></canvas></details><button id="submit" disabled>解答確定 →</button></section><section id="result" hidden></section></div><script>
-const $=id=>document.getElementById(id);let session=JSON.parse(sessionStorage.getItem('battle')||'null'),index=-1,selected=null,busy=false;const canvas=$('pad'),ctx=canvas.getContext('2d');let pen='#263449',drawing=false,history=[];function clear(){ctx.clearRect(0,0,canvas.width,canvas.height);history=[]}function pos(e){let r=canvas.getBoundingClientRect();return [(e.clientX-r.left)*canvas.width/r.width,(e.clientY-r.top)*canvas.height/r.height]}canvas.onpointerdown=e=>{history.push(ctx.getImageData(0,0,canvas.width,canvas.height));if(history.length>15)history.shift();drawing=true;canvas.setPointerCapture(e.pointerId);ctx.beginPath();ctx.moveTo(...pos(e));ctx.lineTo(...pos(e));ctx.globalCompositeOperation=pen==='erase'?'destination-out':'source-over';ctx.strokeStyle=pen==='erase'?'black':pen;ctx.lineWidth=pen==='erase'?25:4;ctx.lineCap='round';ctx.stroke()};canvas.onpointermove=e=>{if(drawing){ctx.lineTo(...pos(e));ctx.stroke()}};canvas.onpointerup=canvas.onpointercancel=()=>drawing=false;document.querySelectorAll('[data-pen]').forEach(b=>b.onclick=()=>pen=b.dataset.pen);$('clear').onclick=clear;$('undo').onclick=()=>{if(history.length)ctx.putImageData(history.pop(),0,0)};
-async function api(d){let r=await fetch('/api',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...session,...d})});let v=await r.json();if(!r.ok)throw Error(v.error);return v}function error(e){$('err').textContent=e.message}async function enter(action){try{let v=await api({action,name:$('name').value,code:$('code').value});session={code:v.code,token:v.token};sessionStorage.setItem('battle',JSON.stringify(session));render(v)}catch(e){error(e)}}$('create').onclick=()=>enter('create');$('join').onclick=()=>enter('join');$('copy').onclick=()=>navigator.clipboard.writeText(session.code).catch(()=>prompt('ルームコード',session.code));function render(v){$('err').textContent='';$('lobby').hidden=true;$('game').hidden=false;$('room').textContent=v.code;$('players').replaceChildren(...v.players.map(p=>{let el=document.createElement('div');el.textContent=p.name+'：'+p.count+'/100 問解答済み';return el}));$('progress').value=v.index;$('wait').hidden=!!v.question||v.done;$('wait').textContent=v.index===100?'全問解答済み！相手の終了を待っています…':'相手の参加を待っています…';$('quiz').hidden=!v.question;$('result').hidden=!v.done;if(v.done){let a=v.players;let el=$('result');el.replaceChildren();let h=document.createElement('h2');h.textContent=a[0].score===a[1].score?'引き分け！':(a[0].score>a[1].score?a[0].name:a[1].name)+' の勝利！';el.append(h);for(let p of a){let h=document.createElement('h3');h.textContent=p.name+'：'+p.score+' / 100点';el.append(h);let t=document.createElement('p');t.textContent=p.subjects.map(s=>s[0]+' '+s[1]+'/20').join('　');el.append(t)}return}if(v.question&&index!==v.index){index=v.index;selected=null;clear();$('num').textContent='Q'+(index+1)+' / 100';$('subject').textContent=v.question.subject;$('question').textContent=v.question.text;$('submit').disabled=true;$('opts').replaceChildren(...v.question.options.map(o=>{let b=document.createElement('button');b.textContent=o;b.onclick=()=>{selected=o;document.querySelectorAll('#opts button').forEach(x=>x.classList.toggle('selected',x===b));$('submit').disabled=false};return b}))}}$('submit').onclick=async()=>{if(busy||selected===null)return;busy=true;$('submit').disabled=true;try{render(await api({action:'answer',index,answer:selected}))}catch(e){error(e);$('submit').disabled=false}finally{busy=false}};async function poll(){if(session&&!busy){try{render(await api({action:'state'}))}catch(e){error(e)}}}setInterval(poll,1500);poll();</script></html>
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>学力バトル</title>
+<style>
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  font-family: -apple-system, BlinkMacSystemFont, sans-serif;
+  background: #0f172a;
+  color: #fff;
+  min-height: 100vh;
+}
+main {
+  max-width: 700px;
+  margin: auto;
+  padding: 20px;
+}
+h1 {
+  text-align: center;
+  font-size: 32px;
+  margin-bottom: 8px;
+}
+h2 {
+  font-size: 22px;
+}
+.subtitle {
+  text-align: center;
+  color: #94a3b8;
+  margin-bottom: 25px;
+}
+.panel {
+  background: #1e293b;
+  border: 1px solid #334155;
+  border-radius: 18px;
+  padding: 20px;
+  margin-bottom: 16px;
+}
+input, button {
+  font-size: 16px;
+  width: 100%;
+  padding: 15px;
+  border-radius: 12px;
+  margin: 7px 0;
+}
+input {
+  background: #0f172a;
+  color: white;
+  border: 1px solid #475569;
+}
+button {
+  background: #2563eb;
+  color: white;
+  border: none;
+  font-weight: bold;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+button:disabled {
+  opacity: .5;
+  cursor: default;
+}
+.secondary {
+  background: #334155;
+}
+.green {
+  background: #16a34a;
+}
+.hidden {
+  display: none !important;
+}
+.center {
+  text-align: center;
+}
+.muted {
+  color: #94a3b8;
+}
+.code {
+  font-size: 38px;
+  letter-spacing: 6px;
+  font-weight: bold;
+  color: #60a5fa;
+  margin: 20px 0;
+}
+.scores {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.score-card {
+  background: #1e293b;
+  border: 2px solid #475569;
+  border-radius: 16px;
+  padding: 16px 8px;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.score-card.me {
+  border-color: #60a5fa;
+}
+.score-number {
+  font-size: 38px;
+  font-weight: bold;
+  margin: 10px 0;
+}
+.progress {
+  height: 9px;
+  background: #334155;
+  border-radius: 20px;
+  overflow: hidden;
+  margin: 12px 0;
+}
+.progress-bar {
+  height: 100%;
+  background: #38bdf8;
+  transition: width .3s;
+}
+.subject {
+  display: inline-block;
+  background: #2563eb;
+  padding: 7px 15px;
+  border-radius: 20px;
+  font-weight: bold;
+}
+.difficulty {
+  color: #fbbf24;
+  margin: 14px 0;
+}
+.question {
+  font-size: 23px;
+  font-weight: bold;
+  line-height: 1.7;
+  margin: 20px 0;
+  overflow-wrap: anywhere;
+}
+.choice {
+  background: #334155;
+  border: 1px solid #64748b;
+  text-align: left;
+}
+.feedback {
+  padding: 20px;
+  border-radius: 15px;
+  margin-top: 15px;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.correct {
+  background: #14532d;
+  border: 2px solid #22c55e;
+}
+.incorrect {
+  background: #7f1d1d;
+  border: 2px solid #ef4444;
+}
+.feedback-title {
+  font-size: 30px;
+  font-weight: bold;
+  margin-bottom: 12px;
+}
+table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: center;
+  table-layout: fixed;
+}
+th, td {
+  padding: 13px 5px;
+  border-bottom: 1px solid #475569;
+  overflow-wrap: anywhere;
+}
+.winner {
+  font-size: 28px;
+  color: #fbbf24;
+  font-weight: bold;
+  overflow-wrap: anywhere;
+}
+.error {
+  color: #fca5a5;
+  text-align: center;
+  white-space: pre-wrap;
+}
+</style>
+</head>
+
+<body>
+<main>
+
+<h1>⚔️ 学力バトル</h1>
+<div class="subtitle">
+  小学校高学年・オンライン2人対戦
+</div>
+
+<section id="home">
+  <div class="panel">
+    <h2>プレイヤー名</h2>
+    <input id="name" maxlength="24"
+      placeholder="名前を入力">
+    <button onclick="createRoom()">
+      ルームを作成
+    </button>
+  </div>
+
+  <div class="panel">
+    <h2>友達のルームに参加</h2>
+    <input id="roomInput" maxlength="6"
+      placeholder="6文字のルームコード"
+      autocapitalize="characters">
+    <button class="green" onclick="joinRoom()">
+      ルームに参加
+    </button>
+  </div>
+
+  <div class="panel">
+    <h2>対戦ルール</h2>
+    <p>全1,000問からランダムに100問出題</p>
+    <p>国語 → 算数 → 理科 → 社会 → 英語</p>
+    <p>各教科20問・難易度順</p>
+    <p>1問1点・100点満点</p>
+    <p>記述式中心・一部4択式</p>
+    <p>合計得点が高い方の勝利！</p>
+  </div>
+</section>
+
+<section id="waiting" class="hidden">
+  <div class="panel center">
+    <h2>対戦相手を待っています</h2>
+    <p>友達にこのコードを教えてね</p>
+    <div id="roomCode" class="code"></div>
+    <button onclick="copyCode()">
+      ルームコードをコピー
+    </button>
+    <p class="muted">
+      相手が参加すると自動で始まります
+    </p>
+  </div>
+</section>
+
+<section id="battle" class="hidden">
+
+  <div id="scores" class="scores"></div>
+
+  <div class="panel">
+    <div id="progressText"></div>
+    <div class="progress">
+      <div id="progressBar"
+        class="progress-bar"></div>
+    </div>
+
+    <div id="questionArea">
+      <span id="subject" class="subject"></span>
+      <div id="difficulty"
+        class="difficulty"></div>
+      <div id="question" class="question"></div>
+
+      <form id="inputForm">
+        <input id="answerInput"
+          autocomplete="off"
+          placeholder="答えを入力してください">
+        <button id="answerButton" type="submit">
+          解答する
+        </button>
+      </form>
+
+      <div id="choices"></div>
+    </div>
+
+    <div id="feedback" class="hidden"></div>
+
+    <button id="nextButton"
+      class="hidden"
+      onclick="nextQuestion()">
+      次の問題へ
+    </button>
+
+    <div id="finishedWaiting"
+      class="hidden center">
+      <h2>全100問終了！</h2>
+      <p>お疲れさまでした！</p>
+      <p>対戦相手の終了を待っています。</p>
+    </div>
+  </div>
+</section>
+
+<section id="result" class="hidden">
+  <div class="panel center">
+    <h2>🏆 対戦結果</h2>
+    <div id="winner" class="winner"></div>
+    <div id="finalScores"></div>
+  </div>
+
+  <div class="panel">
+    <h2>教科別得点</h2>
+    <table id="resultTable"></table>
+  </div>
+
+  <button onclick="location.reload()">
+    もう一度対戦する
+  </button>
+</section>
+
+<p id="error" class="error"></p>
+
+</main>
+
+<script>
+let code = '';
+let token = '';
+let currentState = null;
+let shownIndex = -1;
+let showingFeedback = false;
+let busy = false;
+let polling = null;
+
+const $ = id => document.getElementById(id);
+
+function show(id, visible) {
+  $(id).classList.toggle('hidden', !visible);
+}
+
+function escapeHtml(value) {
+  return String(value ?? '').replace(
+    /[&<>"']/g,
+    c => ({
+      '&': '&amp;',
+      '<': '&lt;',
+      '>': '&gt;',
+      '"': '&quot;',
+      "'": '&#39;'
+    })[c]
+  );
+}
+
+function error(message) {
+  $('error').textContent = message || '';
+}
+
+async function api(action, extra = {}) {
+  const response = await fetch('/api', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify({
+      action,
+      code,
+      token,
+      ...extra
+    })
+  });
+
+  const data = await response.json();
+
+  if (!response.ok || data.error) {
+    throw new Error(data.error || '通信エラー');
+  }
+
+  return data;
+}
+
+function getName() {
+  return $('name').value.trim() || 'プレイヤー';
+}
+
+async function enterRoom(action, extra) {
+  if (busy) return;
+
+  busy = true;
+  error('');
+
+  try {
+    const data = await api(action, extra);
+
+    code = data.code;
+    token = data.token;
+
+    show('home', false);
+
+    render(data);
+
+    clearInterval(polling);
+    polling = setInterval(refresh, 1000);
+
+  } catch (e) {
+    error(e.message);
+  } finally {
+    busy = false;
+  }
+}
+
+function createRoom() {
+  enterRoom('create', {
+    name: getName()
+  });
+}
+
+function joinRoom() {
+  const input = $('roomInput').value
+    .trim().toUpperCase();
+
+  if (!input) {
+    error('ルームコードを入力してください');
+    return;
+  }
+
+  enterRoom('join', {
+    name: getName(),
+    code: input
+  });
+}
+
+async function copyCode() {
+  try {
+    await navigator.clipboard.writeText(code);
+    alert('ルームコードをコピーしました');
+  } catch {
+    prompt('このコードをコピーしてください', code);
+  }
+}
+
+async function refresh() {
+  if (busy || !token) return;
+
+  busy = true;
+
+  try {
+    const data = await api('state');
+    error('');
+    render(data);
+  } catch (e) {
+    error(e.message);
+  } finally {
+    busy = false;
+  }
+}
+
+function scoreCards(players) {
+  const sorted = [...players].sort(
+    (a, b) => Number(b.isMe) - Number(a.isMe)
+  );
+
+  return sorted.map(p => `
+    <div class="score-card ${p.isMe ? 'me' : ''}">
+      <strong>${escapeHtml(p.name)}</strong>
+      <div class="muted">
+        ${p.isMe ? 'あなた' : '対戦相手'}
+      </div>
+      <div class="score-number">
+        ${p.score}点
+      </div>
+      <div class="muted">
+        ${p.count}/100問 解答済み
+      </div>
+      <div class="progress">
+        <div class="progress-bar"
+          style="width:${p.count}%">
+        </div>
+      </div>
+    </div>
+  `).join('');
+}
+
+function render(data) {
+  currentState = data;
+
+  if (!data.ready) {
+    show('waiting', true);
+    show('battle', false);
+    $('roomCode').textContent = code;
+    return;
+  }
+
+  show('waiting', false);
+
+  if (data.done && !showingFeedback) {
+    showResult(data);
+    return;
+  }
+
+  show('battle', true);
+
+  $('scores').innerHTML = scoreCards(data.players);
+
+  $('progressText').textContent =
+    '解答済み：' + data.index + ' / 100問';
+
+  $('progressBar').style.width =
+    data.index + '%';
+
+  if (showingFeedback) return;
+
+  if (data.finished) {
+    show('questionArea', false);
+    show('feedback', false);
+    show('nextButton', false);
+    show('finishedWaiting', true);
+    return;
+  }
+
+  show('finishedWaiting', false);
+  show('questionArea', true);
+
+  if (!data.question) return;
+
+  if (shownIndex === data.index) return;
+
+  shownIndex = data.index;
+
+  const q = data.question;
+
+  $('subject').textContent =
+    q.subject + ' ' + q.subjectNumber + '/20';
+
+  $('difficulty').textContent =
+    '難易度：' +
+    '★'.repeat(q.level) +
+    '☆'.repeat(5 - q.level);
+
+  $('question').textContent =
+    '第' + q.number + '問　' + q.text;
+
+  $('answerInput').value = '';
+  $('choices').innerHTML = '';
+
+  show('inputForm', q.type !== 'choice');
+  show('choices', q.type === 'choice');
+
+  if (q.type === 'choice') {
+    q.options.forEach(option => {
+      const button = document.createElement('button');
+      button.className = 'choice';
+      button.textContent = option;
+      button.onclick = () => submitAnswer(option);
+      $('choices').appendChild(button);
+    });
+  }
+}
+
+$('inputForm').addEventListener('submit', e => {
+  e.preventDefault();
+  submitAnswer($('answerInput').value);
+});
+
+async function submitAnswer(answer) {
+  if (busy || showingFeedback || !currentState) {
+    return;
+  }
+
+  answer = String(answer).trim();
+
+  if (!answer) {
+    error('答えを入力してください');
+    return;
+  }
+
+  busy = true;
+  error('');
+
+  $('answerButton').disabled = true;
+
+  try {
+    const data = await api('answer', {
+      index: currentState.index,
+      answer
+    });
+
+    const r = data.lastResult;
+
+    showingFeedback = true;
+
+    show('questionArea', false);
+    show('feedback', true);
+    show('nextButton', true);
+
+    $('feedback').className =
+      'feedback ' +
+      (r.correct ? 'correct' : 'incorrect');
+
+    $('feedback').innerHTML = `
+      <div class="feedback-title">
+        ${r.correct ? '⭕ 正解！' : '❌ 不正解'}
+      </div>
+      <p>あなたの答え：
+        ${escapeHtml(r.answer)}
+      </p>
+      <p>正しい答え：
+        <strong>
+          ${escapeHtml(r.correctAnswer)}
+        </strong>
+      </p>
+      <strong>
+        ${r.correct ? '+1点' : '+0点'}
+      </strong>
+    `;
+
+    $('nextButton').textContent =
+      data.finished ? '結果を確認する' : '次の問題へ';
+
+    render(data);
+
+  } catch (e) {
+    error(e.message);
+  } finally {
+    busy = false;
+    $('answerButton').disabled = false;
+  }
+}
+
+function nextQuestion() {
+  showingFeedback = false;
+  shownIndex = -1;
+
+  show('feedback', false);
+  show('nextButton', false);
+
+  render(currentState);
+}
+
+function showResult(data) {
+  clearInterval(polling);
+
+  show('battle', false);
+  show('waiting', false);
+  show('result', true);
+
+  const players = [...data.players].sort(
+    (a, b) => Number(b.isMe) - Number(a.isMe)
+  );
+
+  const me = players[0];
+  const opponent = players[1];
+
+  $('winner').textContent =
+    me.score === opponent.score
+      ? '🤝 引き分け！'
+      : me.score > opponent.score
+        ? '🎉 あなたの勝利！'
+        : '対戦相手の勝利！';
+
+  $('finalScores').innerHTML =
+    '<div class="scores">' +
+    scoreCards(players) +
+    '</div>';
+
+  let table = `
+    <tr>
+      <th>教科</th>
+      <th>${escapeHtml(me.name)}</th>
+      <th>${escapeHtml(opponent.name)}</th>
+    </tr>
+  `;
+
+  me.subjects.forEach(([subject, score]) => {
+    const other = opponent.subjects.find(
+      s => s[0] === subject
+    );
+
+    table += `
+      <tr>
+        <td>${escapeHtml(subject)}</td>
+        <td>${score}/20</td>
+        <td>${other ? other[1] : 0}/20</td>
+      </tr>
+    `;
+  });
+
+  table += `
+    <tr>
+      <th>合計</th>
+      <th>${me.score}/100</th>
+      <th>${opponent.score}/100</th>
+    </tr>
+  `;
+
+  $('resultTable').innerHTML = table;
+}
+</script>
+</body>
+</html>
